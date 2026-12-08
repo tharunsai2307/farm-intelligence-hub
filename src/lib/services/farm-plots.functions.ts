@@ -2,7 +2,18 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { localFallback, shouldUseLocalFallback } from "./local-fallback";
-import { DEMO_PLOTS } from "./demo-data";
+import { DEMO_FARM, DEMO_PLOTS } from "./demo-data";
+
+const toHectares = (area: number | null | undefined, unit: string | null | undefined): number => {
+  if (!area || area <= 0) return 0;
+  return unit === "acres" ? area * 0.404686 : area;
+};
+
+let demoPlotsState: FarmPlotRow[] | null = null;
+function getDemoPlots(): FarmPlotRow[] {
+  if (!demoPlotsState) demoPlotsState = [...DEMO_PLOTS];
+  return demoPlotsState;
+}
 
 export type FarmPlotRow = {
   id: string;
@@ -46,10 +57,9 @@ export const listFarmPlots = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }) => {
     if (context.isDemo) {
+      const plots = getDemoPlots();
       return {
-        items: data.farm_id
-          ? DEMO_PLOTS.filter((p) => p.farm_id === data.farm_id)
-          : DEMO_PLOTS,
+        items: data.farm_id ? plots.filter((p) => p.farm_id === data.farm_id) : plots,
       };
     }
     try {
@@ -81,7 +91,7 @@ export const getFarmPlotById = createServerFn({ method: "GET" })
   .inputValidator((input: { id: string }) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     if (context.isDemo) {
-      return { plot: DEMO_PLOTS.find((p) => p.id === data.id) ?? null };
+      return { plot: getDemoPlots().find((p) => p.id === data.id) ?? null };
     }
     try {
       const { data: row, error } = await context.supabase
@@ -109,9 +119,90 @@ export const createFarmPlot = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: z.infer<typeof plotInputSchema>) => plotInputSchema.parse(input))
   .handler(async ({ data, context }) => {
+    const normalizeName = data.name.trim().toLowerCase();
+
     if (context.isDemo) {
-      return { id: crypto.randomUUID() };
+      const plots = getDemoPlots();
+      if (plots.some((p) => p.farm_id === data.farm_id && p.name.trim().toLowerCase() === normalizeName)) {
+        throw new Error(`A plot named "${data.name.trim()}" already exists on this farm.`);
+      }
+      const farmArea = DEMO_FARM.area_hectares ?? 0;
+      const usedArea = plots
+        .filter((p) => p.farm_id === data.farm_id)
+        .reduce((acc, p) => acc + toHectares(p.area, p.area_unit), 0);
+      const addedArea = toHectares(data.area, data.area_unit ?? "hectares");
+      if (farmArea > 0 && usedArea + addedArea > farmArea + 0.001) {
+        const remaining = Math.max(0, farmArea - usedArea).toFixed(2);
+        throw new Error(`Plot area exceeds remaining farm area (${remaining} ha available of ${farmArea} ha).`);
+      }
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      plots.unshift({
+        id,
+        farm_id: data.farm_id,
+        user_id: context.userId,
+        name: data.name.trim(),
+        crop: data.crop ?? null,
+        crop_variety: data.crop_variety ?? null,
+        area: data.area ?? null,
+        area_unit: data.area_unit ?? "hectares",
+        soil_type: data.soil_type ?? null,
+        irrigation_type: data.irrigation_type ?? null,
+        latitude: data.latitude ?? null,
+        longitude: data.longitude ?? null,
+        notes: data.notes ?? null,
+        created_at: now,
+        updated_at: now,
+      });
+      return { id };
     }
+
+    // Business validation for real users (duplicate name & area budget)
+    const existingPlots = await (async () => {
+      try {
+        const { data: rows, error } = await context.supabase
+          .from("farm_plots")
+          .select(COLS)
+          .eq("farm_id", data.farm_id)
+          .is("deleted_at", null);
+        if (!error && rows) return rows as FarmPlotRow[];
+      } catch {
+        // Fall through
+      }
+      return await localFallback.listFarmPlots(data.farm_id);
+    })();
+
+    if (existingPlots.some((p) => p.name.trim().toLowerCase() === normalizeName)) {
+      throw new Error(`A plot named "${data.name.trim()}" already exists on this farm.`);
+    }
+
+    const farmArea = await (async () => {
+      try {
+        const { data: f } = await context.supabase
+          .from("farms")
+          .select("area_hectares")
+          .eq("id", data.farm_id)
+          .maybeSingle();
+        if (f?.area_hectares != null) return Number(f.area_hectares);
+      } catch {
+        // Fall through
+      }
+      const lf = await localFallback.getFarmById(data.farm_id);
+      return lf?.area_hectares ?? 0;
+    })();
+
+    const usedArea = existingPlots.reduce(
+      (acc, p) => acc + toHectares(p.area, p.area_unit),
+      0,
+    );
+    const addedArea = toHectares(data.area, data.area_unit ?? "hectares");
+    if (farmArea > 0 && usedArea + addedArea > farmArea + 0.001) {
+      const remaining = Math.max(0, farmArea - usedArea).toFixed(2);
+      throw new Error(
+        `Plot area exceeds remaining farm area (${remaining} ha available of ${farmArea.toFixed(2)} ha).`,
+      );
+    }
+
     try {
       const { data: row, error } = await context.supabase
         .from("farm_plots")
@@ -164,19 +255,63 @@ export const updateFarmPlot = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof updateSchema>) => updateSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { id, ...patch } = data;
-    const { error } = await context.supabase.from("farm_plots").update(patch).eq("id", id);
-    if (error) throw new Error(error.message);
-    return { ok: true };
+    if (context.isDemo) {
+      const plots = getDemoPlots();
+      const target = plots.find((p) => p.id === id);
+      if (target) {
+        Object.assign(target, patch, { updated_at: new Date().toISOString() });
+      }
+      return { ok: true };
+    }
+    try {
+      const { error } = await context.supabase.from("farm_plots").update(patch).eq("id", id);
+      if (error) {
+        if (shouldUseLocalFallback(error)) {
+          await localFallback.updateFarmPlot(id, patch);
+          return { ok: true };
+        }
+        throw new Error(error.message);
+      }
+      await localFallback.updateFarmPlot(id, patch);
+      return { ok: true };
+    } catch (err) {
+      if (shouldUseLocalFallback(err)) {
+        await localFallback.updateFarmPlot(id, patch);
+        return { ok: true };
+      }
+      throw err;
+    }
   });
 
 export const deleteFarmPlot = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: { id: string }) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
-    const { error } = await context.supabase
-      .from("farm_plots")
-      .update({ deleted_at: new Date().toISOString() })
-      .eq("id", data.id);
-    if (error) throw new Error(error.message);
-    return { ok: true };
+    if (context.isDemo) {
+      const plots = getDemoPlots();
+      const idx = plots.findIndex((p) => p.id === data.id);
+      if (idx !== -1) plots.splice(idx, 1);
+      return { ok: true };
+    }
+    try {
+      const { error } = await context.supabase
+        .from("farm_plots")
+        .update({ deleted_at: new Date().toISOString() })
+        .eq("id", data.id);
+      if (error) {
+        if (shouldUseLocalFallback(error)) {
+          await localFallback.deleteFarmPlot(data.id);
+          return { ok: true };
+        }
+        throw new Error(error.message);
+      }
+      await localFallback.deleteFarmPlot(data.id);
+      return { ok: true };
+    } catch (err) {
+      if (shouldUseLocalFallback(err)) {
+        await localFallback.deleteFarmPlot(data.id);
+        return { ok: true };
+      }
+      throw err;
+    }
   });

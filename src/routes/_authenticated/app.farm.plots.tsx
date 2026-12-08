@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
 import { Plus, MapPinned, Trash2, Sprout, Pencil } from "lucide-react";
@@ -24,7 +25,6 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-  SheetTrigger,
 } from "@/components/ui/sheet";
 
 import { getPrimaryFarm } from "@/lib/services/farms.functions";
@@ -32,6 +32,7 @@ import {
   createFarmPlot,
   deleteFarmPlot,
   listFarmPlots,
+  updateFarmPlot,
   type FarmPlotRow,
 } from "@/lib/services/farm-plots.functions";
 
@@ -41,13 +42,13 @@ export const Route = createFileRoute("/_authenticated/app/farm/plots")({
 });
 
 const plotForm = z.object({
-  name: z.string().trim().min(1, "Required").max(120),
+  name: z.string().trim().min(1, "Plot name is required").max(120),
   crop: z.string().trim().max(80).optional().or(z.literal("")),
   crop_variety: z.string().trim().max(80).optional().or(z.literal("")),
   area: z
     .union([z.string(), z.number()])
     .transform((v) => (v === "" || v === undefined ? null : Number(v)))
-    .refine((v) => v === null || (Number.isFinite(v) && v > 0), "Must be positive")
+    .refine((v) => v === null || (Number.isFinite(v) && v > 0), "Area must be positive")
     .optional(),
   area_unit: z.enum(["hectares", "acres"]).default("hectares"),
   soil_type: z.string().trim().max(60).optional().or(z.literal("")),
@@ -55,12 +56,12 @@ const plotForm = z.object({
   latitude: z
     .union([z.string(), z.number()])
     .transform((v) => (v === "" || v === undefined ? null : Number(v)))
-    .refine((v) => v === null || (Number.isFinite(v) && v >= -90 && v <= 90), "Invalid latitude")
+    .refine((v) => v === null || (Number.isFinite(v) && v >= -90 && v <= 90), "Invalid latitude (-90 to 90)")
     .optional(),
   longitude: z
     .union([z.string(), z.number()])
     .transform((v) => (v === "" || v === undefined ? null : Number(v)))
-    .refine((v) => v === null || (Number.isFinite(v) && v >= -180 && v <= 180), "Invalid longitude")
+    .refine((v) => v === null || (Number.isFinite(v) && v >= -180 && v <= 180), "Invalid longitude (-180 to 180)")
     .optional(),
   notes: z.string().trim().max(2000).optional().or(z.literal("")),
 });
@@ -73,12 +74,18 @@ const REQUIRED_FIELDS: Array<keyof FarmPlotRow> = [
   "soil_type",
   "irrigation_type",
 ];
+
 function completeness(p: FarmPlotRow) {
   const filled = REQUIRED_FIELDS.filter((k) => {
     const v = p[k];
     return v !== null && v !== undefined && v !== "";
   }).length;
   return (filled / REQUIRED_FIELDS.length) * 100;
+}
+
+function toHectares(area: number | null | undefined, unit: string | null | undefined) {
+  if (!area || area <= 0) return 0;
+  return unit === "acres" ? area * 0.404686 : area;
 }
 
 function PlotsPage() {
@@ -92,30 +99,47 @@ function PlotsPage() {
     enabled: !!farm?.id,
   });
 
-  const [open, setOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingPlot, setEditingPlot] = useState<FarmPlotRow | null>(null);
 
-  const createMut = useMutation({
-    mutationFn: (values: PlotFormValues) => {
+  const plots = plotsQ.data?.items ?? [];
+
+  const areaStats = useMemo(() => {
+    const allocatedHa = plots.reduce((acc, p) => acc + toHectares(p.area, p.area_unit), 0);
+    const totalHa = farm?.area_hectares ? Number(farm.area_hectares) : 0;
+    const remainingHa = totalHa > 0 ? Math.max(0, totalHa - allocatedHa) : null;
+    const pct = totalHa > 0 ? Math.min(100, Math.round((allocatedHa / totalHa) * 100)) : 0;
+    return { allocatedHa, totalHa, remainingHa, pct };
+  }, [plots, farm?.area_hectares]);
+
+  const saveMut = useMutation({
+    mutationFn: async (values: PlotFormValues) => {
       const parsed = plotForm.parse(values);
+      const payload = {
+        name: parsed.name,
+        crop: parsed.crop || null,
+        crop_variety: parsed.crop_variety || null,
+        area: parsed.area ?? null,
+        area_unit: parsed.area_unit,
+        soil_type: parsed.soil_type || null,
+        irrigation_type: parsed.irrigation_type || null,
+        latitude: parsed.latitude ?? null,
+        longitude: parsed.longitude ?? null,
+        notes: parsed.notes || null,
+      };
+      if (editingPlot) {
+        return updateFarmPlot({
+          data: { id: editingPlot.id, ...payload },
+        });
+      }
       return createFarmPlot({
-        data: {
-          farm_id: farm!.id,
-          name: parsed.name,
-          crop: parsed.crop || null,
-          crop_variety: parsed.crop_variety || null,
-          area: parsed.area ?? null,
-          area_unit: parsed.area_unit,
-          soil_type: parsed.soil_type || null,
-          irrigation_type: parsed.irrigation_type || null,
-          latitude: parsed.latitude ?? null,
-          longitude: parsed.longitude ?? null,
-          notes: parsed.notes || null,
-        },
+        data: { farm_id: farm!.id, ...payload },
       });
     },
     onSuccess: () => {
-      toast.success("Plot created");
-      setOpen(false);
+      toast.success(editingPlot ? "Plot updated" : "Plot created");
+      setSheetOpen(false);
+      setEditingPlot(null);
       qc.invalidateQueries({ queryKey: ["farm-plots"] });
       qc.invalidateQueries({ queryKey: ["dashboard-summary"] });
     },
@@ -127,26 +151,77 @@ function PlotsPage() {
     onSuccess: () => {
       toast.success("Plot deleted");
       qc.invalidateQueries({ queryKey: ["farm-plots"] });
+      qc.invalidateQueries({ queryKey: ["dashboard-summary"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const openCreate = () => {
+    setEditingPlot(null);
+    setSheetOpen(true);
+  };
+
+  const openEdit = (plot: FarmPlotRow) => {
+    setEditingPlot(plot);
+    setSheetOpen(true);
+  };
+
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
         title="Farm Plots"
-        description="Define the real plots, blocks, or fields on your farm. Used to power the Digital Twin and records."
+        description="Define the real plots, blocks, or fields on your farm. Enforces area allocation and unique plot names."
         actions={
           farm && (
-            <PlotSheet
-              open={open}
-              onOpenChange={setOpen}
-              loading={createMut.isPending}
-              onSubmit={(v) => createMut.mutate(v)}
-            />
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Add plot
+            </Button>
           )
         }
       />
+
+      {farm && (
+        <PlotSheet
+          open={sheetOpen}
+          onOpenChange={(v) => {
+            setSheetOpen(v);
+            if (!v) setEditingPlot(null);
+          }}
+          editingPlot={editingPlot}
+          loading={saveMut.isPending}
+          onSubmit={(v) => saveMut.mutate(v)}
+        />
+      )}
+
+      {farm && plotsQ.isSuccess && (
+        <div className="surface-card flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-muted-foreground">
+              Farm Area Allocation ({plots.length} {plots.length === 1 ? "plot" : "plots"})
+            </p>
+            <p className="text-sm font-semibold">
+              {areaStats.allocatedHa.toFixed(2)} ha allocated
+              {areaStats.totalHa > 0 && (
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  of {areaStats.totalHa.toFixed(2)} ha total ({areaStats.remainingHa?.toFixed(2)} ha remaining)
+                </span>
+              )}
+            </p>
+          </div>
+          {areaStats.totalHa > 0 && (
+            <div className="w-full max-w-xs space-y-1">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full bg-emerald-500 transition-all"
+                  style={{ width: `${areaStats.pct}%` }}
+                />
+              </div>
+              <p className="text-right text-[11px] text-muted-foreground">{areaStats.pct}% allocated</p>
+            </div>
+          )}
+        </div>
+      )}
 
       {farmQ.isLoading && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -171,26 +246,22 @@ function PlotsPage() {
         <ErrorState message="Could not load plots." onRetry={() => plotsQ.refetch()} />
       )}
 
-      {farm && plotsQ.isSuccess && plotsQ.data.items.length === 0 && (
+      {farm && plotsQ.isSuccess && plots.length === 0 && (
         <EmptyState
           icon={MapPinned}
           title="No farm plots created yet"
           description="Create your first plot to start building the Digital Twin layout."
           action={
-            <PlotSheet
-              open={open}
-              onOpenChange={setOpen}
-              loading={createMut.isPending}
-              onSubmit={(v) => createMut.mutate(v)}
-              label="Create First Plot"
-            />
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Create First Plot
+            </Button>
           }
         />
       )}
 
-      {farm && plotsQ.isSuccess && plotsQ.data.items.length > 0 && (
+      {farm && plotsQ.isSuccess && plots.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {plotsQ.data.items.map((p) => (
+          {plots.map((p) => (
             <article key={p.id} className="surface-card flex flex-col gap-3 p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -212,9 +283,12 @@ function PlotsPage() {
                 />
               </dl>
               <div className="mt-auto flex items-center justify-end gap-2 pt-2">
+                <Button variant="ghost" size="sm" onClick={() => openEdit(p)}>
+                  <Pencil className="mr-1 h-4 w-4" /> Edit
+                </Button>
                 <ConfirmDeleteDialog
                   title={`Delete plot "${p.name}"?`}
-                  description="This will hide the plot and its association with records."
+                  description="This will remove the plot and its association with records."
                   onConfirm={() => deleteMut.mutateAsync(p.id)}
                   loading={deleteMut.isPending}
                   trigger={
@@ -244,17 +318,18 @@ function Fact({ label, value }: { label: string; value: string }) {
 function PlotSheet({
   open,
   onOpenChange,
+  editingPlot,
   onSubmit,
   loading,
-  label = "Add plot",
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  editingPlot: FarmPlotRow | null;
   onSubmit: (values: PlotFormValues) => void;
   loading?: boolean;
-  label?: string;
 }) {
   const form = useForm<PlotFormValues>({
+    resolver: zodResolver(plotForm) as any,
     defaultValues: {
       name: "",
       crop: "",
@@ -269,25 +344,47 @@ function PlotSheet({
     },
   });
 
-  const handleOpenChange = (v: boolean) => {
-    if (!v) form.reset();
-    onOpenChange(v);
-  };
+  useEffect(() => {
+    if (!open) return;
+    if (editingPlot) {
+      form.reset({
+        name: editingPlot.name,
+        crop: editingPlot.crop ?? "",
+        crop_variety: editingPlot.crop_variety ?? "",
+        area: editingPlot.area != null ? String(editingPlot.area) : "",
+        area_unit: editingPlot.area_unit === "acres" ? "acres" : "hectares",
+        soil_type: editingPlot.soil_type ?? "",
+        irrigation_type: editingPlot.irrigation_type ?? "",
+        latitude: editingPlot.latitude != null ? String(editingPlot.latitude) : "",
+        longitude: editingPlot.longitude != null ? String(editingPlot.longitude) : "",
+        notes: editingPlot.notes ?? "",
+      });
+    } else {
+      form.reset({
+        name: "",
+        crop: "",
+        crop_variety: "",
+        area: "",
+        area_unit: "hectares",
+        soil_type: "",
+        irrigation_type: "",
+        latitude: "",
+        longitude: "",
+        notes: "",
+      });
+    }
+  }, [open, editingPlot]);
 
   return (
-    <Sheet open={open} onOpenChange={handleOpenChange}>
-      <SheetTrigger asChild>
-        <Button>
-          <Plus className="mr-2 h-4 w-4" /> {label}
-        </Button>
-      </SheetTrigger>
+    <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
-            <Pencil className="h-4 w-4" /> Create farm plot
+            <Pencil className="h-4 w-4" />
+            {editingPlot ? `Edit "${editingPlot.name}"` : "Create farm plot"}
           </SheetTitle>
           <SheetDescription>
-            Enter real details only. Optional fields can be added later.
+            Enter real details only. Plot area cannot exceed your farm's remaining area.
           </SheetDescription>
         </SheetHeader>
 
@@ -314,7 +411,7 @@ function PlotSheet({
             </Field>
             <Field label="Unit">
               <Select
-                value={form.watch("area_unit")}
+                value={form.watch("area_unit") ?? "hectares"}
                 onValueChange={(v) => form.setValue("area_unit", v as "hectares" | "acres")}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
@@ -350,7 +447,7 @@ function PlotSheet({
 
           <SheetFooter className="px-0">
             <Button type="submit" disabled={loading}>
-              {loading ? "Saving…" : "Save plot"}
+              {loading ? "Saving…" : editingPlot ? "Update plot" : "Save plot"}
             </Button>
           </SheetFooter>
         </form>

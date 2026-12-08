@@ -42,7 +42,7 @@ export const NAV_ITEMS = [
   { title: "Crop Health", url: "/app/crop-health", icon: Leaf, group: "Intelligence", ready: true },
   { title: "Weather", url: "/app/weather", icon: CloudSun, group: "Intelligence", ready: true },
   { title: "Irrigation", url: "/app/irrigation", icon: Droplets, group: "Intelligence", ready: true },
-  { title: "Yield Prediction", url: "/app/yield-prediction", icon: LineChart, group: "Intelligence", ready: false },
+  { title: "Yield Prediction", url: "/app/yield-prediction", icon: LineChart, group: "Intelligence", ready: true },
   { title: "FarmOS", url: "/app/farmos", icon: Tractor, group: "Operations", ready: true },
   { title: "Marketplace", url: "/app/marketplace", icon: ShoppingBag, group: "Operations", ready: true },
   { title: "Reports", url: "/app/reports", icon: FileBarChart2, group: "Operations", ready: true },

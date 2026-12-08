@@ -88,11 +88,11 @@ function computeOlsYieldModel(
     rSquared:
       ys.reduce((a, y) => a + (y - yMean) ** 2, 0) > 0
         ? Number(
-            Math.max(
-              0,
-              1 - sse / ys.reduce((a, y) => a + (y - yMean) ** 2, 0),
-            ).toFixed(2),
-          )
+          Math.max(
+            0,
+            1 - sse / ys.reduce((a, y) => a + (y - yMean) ** 2, 0),
+          ).toFixed(2),
+        )
         : 0,
     unit: points[n - 1].unit,
   };
@@ -128,7 +128,10 @@ function YieldPredictionPage() {
   });
 
   const harvests = useMemo(() => {
-    const raw = (harvestsQ.data?.success ? harvestsQ.data.data : []) as Array<{
+    const payload = harvestsQ.data?.success ? harvestsQ.data.data : null;
+    const raw = (
+      Array.isArray(payload) ? payload : payload?.items ?? []
+    ) as Array<{
       id: string;
       crop_name?: string;
       actual_yield?: number | null;

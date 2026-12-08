@@ -311,11 +311,21 @@ export async function softDeleteExpense(supabase: SB, id: string): Promise<Servi
 // ============================================================
 
 export async function listHarvests(supabase: SB, farmId?: string): Promise<ServiceResult<{ items: HarvestRow[] }>> {
-  let q = supabase.from("harvest_records").select("*").is("deleted_at", null).order("expected_harvest_date", { ascending: false, nullsFirst: false });
-  if (farmId) q = q.eq("farm_id", farmId);
-  const { data, error } = await q;
-  if (error) return fail(error.message);
-  return ok({ items: data ?? [] });
+  try {
+    let q = supabase.from("harvest_records").select("*").is("deleted_at", null).order("expected_harvest_date", { ascending: false, nullsFirst: false });
+    if (farmId) q = q.eq("farm_id", farmId);
+    const { data, error } = await q;
+    if (error) {
+      const { shouldUseLocalFallback } = await import("./local-fallback");
+      if (shouldUseLocalFallback(error)) return ok({ items: [] });
+      return fail(error.message);
+    }
+    return ok({ items: data ?? [] });
+  } catch (err) {
+    const { shouldUseLocalFallback } = await import("./local-fallback");
+    if (shouldUseLocalFallback(err)) return ok({ items: [] });
+    return fail((err as Error).message);
+  }
 }
 
 export async function upsertHarvest(

@@ -292,7 +292,7 @@ export const listFarmHarvests = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) => {
     if (context.isDemo) {
       const { DEMO_HARVESTS } = await import("./demo-data");
-      return { success: true as const, data: DEMO_HARVESTS as any, error: null };
+      return { success: true as const, data: { items: DEMO_HARVESTS as any }, error: null };
     }
     const { listHarvests } = await import("./farmos.server");
     return listHarvests(context.supabase, data.farm_id);

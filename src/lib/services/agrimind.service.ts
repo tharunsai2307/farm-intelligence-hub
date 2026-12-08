@@ -68,6 +68,17 @@ export const updateAgriMindRecommendationStatus = createServerFn({ method: "POST
         .parse(input),
   )
   .handler(async ({ data, context }) => {
+    if (context.isDemo) {
+      if (typeof data.accepted === "boolean") {
+        DEMO_RECOMMENDATION.accepted = data.accepted;
+        DEMO_RECOMMENDATION.status = data.accepted ? "accepted" : "active";
+      }
+      if (typeof data.dismissed === "boolean") {
+        DEMO_RECOMMENDATION.dismissed = data.dismissed;
+        if (data.dismissed) DEMO_RECOMMENDATION.status = "dismissed";
+      }
+      return ok(DEMO_RECOMMENDATION as any);
+    }
     const { setRecommendationStatus } = await import("./agrimind.server");
     return setRecommendationStatus(context.supabase, data.id, {
       accepted: data.accepted,

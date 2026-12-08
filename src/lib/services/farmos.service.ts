@@ -221,6 +221,31 @@ export const taskFromRecommendation = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    if (context.isDemo) {
+      const { DEMO_FARM, DEMO_RECOMMENDATION } = await import("./demo-data");
+      return {
+        success: true as const,
+        data: {
+          id: crypto.randomUUID(),
+          farm_id: DEMO_FARM.id,
+          plot_id: DEMO_RECOMMENDATION.plot_id,
+          user_id: context.userId,
+          title: DEMO_RECOMMENDATION.title,
+          description: DEMO_RECOMMENDATION.recommendation,
+          task_type: "irrigation",
+          priority: "high",
+          status: "pending",
+          progress: 0,
+          due_date: data.due_date ?? null,
+          worker_id: data.worker_id ?? null,
+          source_recommendation_id: DEMO_RECOMMENDATION.id,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          deleted_at: null,
+        } as any,
+        error: null,
+      };
+    }
     const { createTaskFromRecommendation } = await import("./farmos.server");
     return createTaskFromRecommendation(context.supabase, context.userId, data);
   });

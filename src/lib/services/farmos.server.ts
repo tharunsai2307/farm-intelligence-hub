@@ -213,12 +213,36 @@ export async function createTaskFromRecommendation(
   userId: string,
   args: { recommendation_id: string; due_date?: string | null; worker_id?: string | null },
 ): Promise<ServiceResult<TaskRow>> {
-  const { data: rec, error: recErr } = await supabase
-    .from("farm_recommendations")
-    .select("id, farm_id, plot_id, recommendation_type, title, recommendation, source_modules, confidence")
-    .eq("id", args.recommendation_id)
-    .maybeSingle();
-  if (recErr || !rec) return fail(recErr?.message ?? "Recommendation not found");
+  let rec: {
+    id: string;
+    farm_id: string;
+    plot_id: string | null;
+    recommendation_type: string;
+    title: string;
+    recommendation: string;
+    source_modules: string[] | null;
+    confidence: string | null;
+  } | null = null;
+
+  try {
+    const { data, error: recErr } = await supabase
+      .from("farm_recommendations")
+      .select("id, farm_id, plot_id, recommendation_type, title, recommendation, source_modules, confidence")
+      .eq("id", args.recommendation_id)
+      .maybeSingle();
+    if (!recErr && data) rec = data;
+  } catch {
+    // Fall back to localFallback below
+  }
+
+  if (!rec) {
+    const { localFallback } = await import("./local-fallback");
+    const allLocal = await localFallback.listRecommendations({ includeDismissed: true, limit: 200 });
+    const found = allLocal.find((r) => r.id === args.recommendation_id);
+    if (found) rec = found;
+  }
+
+  if (!rec) return fail("Recommendation not found");
 
   // Heuristic mapping: recommendation_type / first source module → task_type
   const moduleToType: Record<string, TaskRow["task_type"]> = {

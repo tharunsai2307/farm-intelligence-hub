@@ -16,6 +16,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { fail, ok, type ServiceResult } from "./result";
 import { localFallback, shouldUseLocalFallback } from "./local-fallback";
+import { cached, hashKey, invalidateCachePrefix } from "../server/cache";
+import { checkRateLimit, RATE_LIMIT_POLICIES } from "../server/rate-limit";
 
 type SB = SupabaseClient<Database>;
 
@@ -371,6 +373,10 @@ export async function generateRecommendations(
   input: GenerateInput,
 ): Promise<ServiceResult<GenerateResult>> {
   if (!isLlmConfigured()) return fail(AGRIMIND_ERRORS.NOT_CONFIGURED);
+  const rl = await checkRateLimit(RATE_LIMIT_POLICIES.aiAgriMind, userId);
+  if (!rl.allowed) {
+    return fail(`AgriMind rate limit exceeded. Please retry in ${rl.retryAfterSeconds}s.`);
+  }
 
   const ctx = await gatherContext(supabase, input.farm_id);
   if (!ctx.farm) return fail(AGRIMIND_ERRORS.FARM_NOT_FOUND);
@@ -452,6 +458,7 @@ export async function generateRecommendations(
       translations: r.translations as unknown as Record<string, { title: string; recommendation: string; reason: string }>,
     })),
   );
+  await invalidateCachePrefix(`agrimind:recs:${input.farm_id}`);
   return ok({
     generated: savedLocal.length,
     recommendations: savedLocal.map((r) => rowToRec(r as unknown as Database["public"]["Tables"]["farm_recommendations"]["Row"])),
@@ -481,25 +488,33 @@ export async function listRecommendations(
   supabase: SB,
   opts: { farmId?: string; limit?: number; includeDismissed?: boolean } = {},
 ): Promise<ServiceResult<AgriMindRecommendation[]>> {
-  try {
-    let q = supabase
-      .from("farm_recommendations")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(opts.limit ?? 50);
-    if (opts.farmId) q = q.eq("farm_id", opts.farmId);
-    if (!opts.includeDismissed) q = q.eq("dismissed", false);
-    const { data, error } = await q;
-    if (!error && data && data.length > 0) return ok(data.map(rowToRec));
-    if (error && !shouldUseLocalFallback(error)) return fail(error.message);
-  } catch (err) {
-    if (!shouldUseLocalFallback(err)) return fail((err as Error).message);
-  }
-  const localRows = await localFallback.listRecommendations(opts);
-  return ok(
-    localRows.map((r) =>
-      rowToRec(r as unknown as Database["public"]["Tables"]["farm_recommendations"]["Row"]),
-    ),
+  const cacheKey = `agrimind:recs:${opts.farmId ?? "all"}:${opts.limit ?? 50}:${Boolean(opts.includeDismissed)}`;
+  return cached(
+    cacheKey,
+    60,
+    async () => {
+      try {
+        let q = supabase
+          .from("farm_recommendations")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(opts.limit ?? 50);
+        if (opts.farmId) q = q.eq("farm_id", opts.farmId);
+        if (!opts.includeDismissed) q = q.eq("dismissed", false);
+        const { data, error } = await q;
+        if (!error && data && data.length > 0) return ok(data.map(rowToRec));
+        if (error && !shouldUseLocalFallback(error)) return fail(error.message);
+      } catch (err) {
+        if (!shouldUseLocalFallback(err)) return fail((err as Error).message);
+      }
+      const localRows = await localFallback.listRecommendations(opts);
+      return ok(
+        localRows.map((r) =>
+          rowToRec(r as unknown as Database["public"]["Tables"]["farm_recommendations"]["Row"]),
+        ),
+      );
+    },
+    { shouldCache: (r) => r.success },
   );
 }
 
@@ -550,13 +565,17 @@ export async function setRecommendationStatus(
       .eq("id", id)
       .select("*")
       .maybeSingle();
-    if (!error && data) return ok(rowToRec(data));
+    if (!error && data) {
+      await invalidateCachePrefix("agrimind:recs:");
+      return ok(rowToRec(data));
+    }
     if (error && !shouldUseLocalFallback(error)) return fail(error.message);
   } catch (err) {
     if (!shouldUseLocalFallback(err)) return fail((err as Error).message);
   }
   const localUpdated = await localFallback.updateRecommendationStatus(id, patch);
   if (!localUpdated) return fail("Recommendation not found.");
+  await invalidateCachePrefix("agrimind:recs:");
   return ok(
     rowToRec(localUpdated as unknown as Database["public"]["Tables"]["farm_recommendations"]["Row"]),
   );
@@ -568,72 +587,80 @@ export async function translateText(
   target: LangCode,
 ): Promise<ServiceResult<{ text: string }>> {
   if (!text.trim()) return ok({ text });
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const lovableKey = process.env.LOVABLE_API_KEY;
-  const openaiKey = process.env.OPENAI_API_KEY;
-  if (!geminiKey && !lovableKey && !openaiKey) return fail("Translation service unavailable.");
-  const langName = { en: "English", ta: "Tamil", te: "Telugu" }[target];
+  const cacheKey = `agrimind:tr:${target}:${hashKey(text)}`;
+  return cached(
+    cacheKey,
+    86_400,
+    async () => {
+      const geminiKey = process.env.GEMINI_API_KEY;
+      const lovableKey = process.env.LOVABLE_API_KEY;
+      const openaiKey = process.env.OPENAI_API_KEY;
+      if (!geminiKey && !lovableKey && !openaiKey) return fail("Translation service unavailable.");
+      const langName = { en: "English", ta: "Tamil", te: "Telugu" }[target];
 
-  try {
-    if (geminiKey) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [
-                {
-                  text: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
-                },
-              ],
-            },
-            contents: [{ role: "user", parts: [{ text }] }],
-          }),
-        },
-      );
-      if (res.ok) {
-        const j = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const out = j.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (out) return ok({ text: out });
-      }
-    }
-
-    if (lovableKey || openaiKey) {
-      const endpoint = lovableKey
-        ? "https://ai.gateway.lovable.dev/v1/chat/completions"
-        : "https://api.openai.com/v1/chat/completions";
-      const headers: Record<string, string> = lovableKey
-        ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
-        : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: lovableKey ? "google/gemini-3-flash-preview" : "gpt-4o-mini",
-          messages: [
+      try {
+        if (geminiKey) {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
             {
-              role: "system",
-              content: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [
+                    {
+                      text: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
+                    },
+                  ],
+                },
+                contents: [{ role: "user", parts: [{ text }] }],
+              }),
             },
-            { role: "user", content: text },
-          ],
-        }),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const out = json.choices?.[0]?.message?.content?.trim();
-        if (out) return ok({ text: out });
+          );
+          if (res.ok) {
+            const j = (await res.json()) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            };
+            const out = j.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+            if (out) return ok({ text: out });
+          }
+        }
+
+        if (lovableKey || openaiKey) {
+          const endpoint = lovableKey
+            ? "https://ai.gateway.lovable.dev/v1/chat/completions"
+            : "https://api.openai.com/v1/chat/completions";
+          const headers: Record<string, string> = lovableKey
+            ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
+            : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              model: lovableKey ? "google/gemini-3-flash-preview" : "gpt-4o-mini",
+              messages: [
+                {
+                  role: "system",
+                  content: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
+                },
+                { role: "user", content: text },
+              ],
+            }),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+            const out = json.choices?.[0]?.message?.content?.trim();
+            if (out) return ok({ text: out });
+          }
+        }
+        return fail("Translation service unavailable.");
+      } catch (e) {
+        console.error("[agrimind] translate error", e);
+        return fail("Translation service unavailable.");
       }
-    }
-    return fail("Translation service unavailable.");
-  } catch (e) {
-    console.error("[agrimind] translate error", e);
-    return fail("Translation service unavailable.");
-  }
+    },
+    { shouldCache: (r) => r.success },
+  );
 }
 
 /** Text-to-speech via Lovable AI Gateway or OpenAI TTS. Returns base64-encoded MP3. */

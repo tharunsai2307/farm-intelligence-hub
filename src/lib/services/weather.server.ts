@@ -13,6 +13,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { fail, ok, type ServiceResult } from "./result";
 import { localFallback, shouldUseLocalFallback } from "./local-fallback";
+import { cached } from "../server/cache";
+import { checkRateLimit, RATE_LIMIT_POLICIES } from "../server/rate-limit";
 
 type SB = SupabaseClient<Database>;
 
@@ -129,24 +131,32 @@ async function fetchOneCall(lat: number, lon: number): Promise<OneCallResponse |
   const key = apiKey();
   if (!key) return null;
 
-  // 1) Try One Call 3.0 (paid plan).
-  const url = new URL("https://api.openweathermap.org/data/3.0/onecall");
-  url.searchParams.set("lat", String(lat));
-  url.searchParams.set("lon", String(lon));
-  url.searchParams.set("units", "metric");
-  url.searchParams.set("exclude", "minutely,hourly");
-  url.searchParams.set("appid", key);
-  const res = await fetch(url.toString());
-  if (res.ok) return (await res.json()) as OneCallResponse;
+  const cacheKey = `weather:onecall:${lat.toFixed(3)}:${lon.toFixed(3)}`;
+  return cached<OneCallResponse | null>(
+    cacheKey,
+    600,
+    async () => {
+      // 1) Try One Call 3.0 (paid plan).
+      const url = new URL("https://api.openweathermap.org/data/3.0/onecall");
+      url.searchParams.set("lat", String(lat));
+      url.searchParams.set("lon", String(lon));
+      url.searchParams.set("units", "metric");
+      url.searchParams.set("exclude", "minutely,hourly");
+      url.searchParams.set("appid", key);
+      const res = await fetch(url.toString());
+      if (res.ok) return (await res.json()) as OneCallResponse;
 
-  const errText = await res.text().catch(() => "");
-  console.error("[weather] OneCall 3.0 failed", res.status, errText);
+      const errText = await res.text().catch(() => "");
+      console.error("[weather] OneCall 3.0 failed", res.status, errText);
 
-  // 2) Fallback to free 2.5 endpoints (no paid subscription required).
-  if (res.status === 401 || res.status === 403 || res.status === 404) {
-    return await fetchLegacy(lat, lon, key);
-  }
-  return null;
+      // 2) Fallback to free 2.5 endpoints (no paid subscription required).
+      if (res.status === 401 || res.status === 403 || res.status === 404) {
+        return await fetchLegacy(lat, lon, key);
+      }
+      return null;
+    },
+    { shouldCache: (v) => v !== null },
+  );
 }
 
 /**
@@ -371,6 +381,10 @@ export async function syncWeatherForFarm(
   ServiceResult<{ current: CurrentWeather; forecast: ForecastDay[]; alerts_created: number }>
 > {
   if (!isWeatherConfigured()) return fail(WEATHER_ERRORS.NOT_CONFIGURED);
+  const rl = await checkRateLimit(RATE_LIMIT_POLICIES.weatherSync, userId);
+  if (!rl.allowed) {
+    return fail(`Weather sync rate limit exceeded. Try again in ${rl.retryAfterSeconds}s.`);
+  }
   const coords = await getFarmCoords(supabase, farmId);
   if (!coords) return fail(WEATHER_ERRORS.NO_LOCATION);
 

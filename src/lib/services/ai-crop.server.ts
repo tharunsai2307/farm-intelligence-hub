@@ -19,6 +19,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { fail, ok, type ServiceResult } from "./result";
 import { localFallback, shouldUseLocalFallback } from "./local-fallback";
+import { checkRateLimit, RATE_LIMIT_POLICIES } from "../server/rate-limit";
 
 type SB = SupabaseClient<Database>;
 
@@ -467,6 +468,10 @@ export async function analyzeCrop(
   input: AnalyzeCropInput,
 ): Promise<ServiceResult<AnalyzeCropResult>> {
   if (!isAiCropConfigured()) return fail(AI_CROP_ERRORS.NOT_CONFIGURED);
+  const rl = await checkRateLimit(RATE_LIMIT_POLICIES.aiCrop, userId);
+  if (!rl.allowed) {
+    return fail(`Crop analysis rate limit exceeded. Please retry in ${rl.retryAfterSeconds}s.`);
+  }
 
   const t0 = Date.now();
 

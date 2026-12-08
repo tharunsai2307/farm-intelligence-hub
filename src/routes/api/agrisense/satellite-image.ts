@@ -8,6 +8,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getRequestSupabase, jsonError } from "@/lib/server/request-auth.server";
 import { localFallback } from "@/lib/services/local-fallback";
+import { DEMO_FARM_ID, DEMO_LOCATION } from "@/lib/services/demo-data";
 
 function latLonToTile(lat: number, lon: number, zoom: number) {
   const z = Math.max(1, Math.min(18, Math.round(zoom)));
@@ -51,11 +52,15 @@ export const Route = createFileRoute("/api/agrisense/satellite-image")({
         }
 
         if (!coords) {
-          const localLoc = await localFallback.getFarmLocation(farmId);
-          if (localLoc) {
-            coords = { lat: Number(localLoc.latitude), lon: Number(localLoc.longitude) };
+          if (farmId === DEMO_FARM_ID) {
+            coords = { lat: DEMO_LOCATION.latitude, lon: DEMO_LOCATION.longitude };
           } else {
-            return jsonError("Farm has no GPS coordinates. Set your farm location first.", 400);
+            const localLoc = await localFallback.getFarmLocation(farmId);
+            if (localLoc) {
+              coords = { lat: Number(localLoc.latitude), lon: Number(localLoc.longitude) };
+            } else {
+              return jsonError("Farm has no GPS coordinates. Set your farm location first.", 400);
+            }
           }
         }
 

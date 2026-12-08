@@ -1,6 +1,9 @@
+import type { Database } from "@/integrations/supabase/types";
 import type { FarmLocationRow, FarmRow } from "./farms.functions";
 import type { FarmPlotRow } from "./farm-plots.functions";
 import type { ProfileRow } from "./profile.functions";
+
+export type LocalTaskRow = Database["public"]["Tables"]["tasks"]["Row"];
 
 export type LocalCropAnalysisRow = {
   id: string;
@@ -102,6 +105,7 @@ type StoreData = {
   weather_forecasts: LocalWeatherForecast[];
   weather_alerts: LocalWeatherAlert[];
   farm_recommendations: LocalRecommendationRow[];
+  tasks: LocalTaskRow[];
 };
 
 const emptyStore = (): StoreData => ({
@@ -114,6 +118,7 @@ const emptyStore = (): StoreData => ({
   weather_forecasts: [],
   weather_alerts: [],
   farm_recommendations: [],
+  tasks: [],
 });
 
 let memoryStore: StoreData | null = null;
@@ -150,6 +155,7 @@ async function readStore(): Promise<StoreData> {
         farm_recommendations: Array.isArray(parsed.farm_recommendations)
           ? parsed.farm_recommendations
           : [],
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
       };
       return memoryStore;
     }
@@ -539,5 +545,86 @@ export const localFallback = {
     }
     await writeStore(store);
     return row;
+  },
+
+  async listTasks(opts: {
+    farmId?: string;
+    status?: LocalTaskRow["status"];
+    workerId?: string;
+  }): Promise<LocalTaskRow[]> {
+    const store = await readStore();
+    return store.tasks
+      .filter(
+        (t) =>
+          !t.deleted_at &&
+          (!opts.farmId || t.farm_id === opts.farmId) &&
+          (!opts.status || t.status === opts.status) &&
+          (!opts.workerId || t.worker_id === opts.workerId),
+      )
+      .sort((a, b) => {
+        if (!a.due_date && !b.due_date) return 0;
+        if (!a.due_date) return 1;
+        if (!b.due_date) return -1;
+        return a.due_date.localeCompare(b.due_date);
+      });
+  },
+
+  async upsertTask(
+    userId: string,
+    payload: Partial<LocalTaskRow> & { farm_id: string; title: string },
+  ): Promise<LocalTaskRow> {
+    const store = await readStore();
+    const now = new Date().toISOString();
+    const idx = payload.id ? store.tasks.findIndex((t) => t.id === payload.id) : -1;
+    if (idx >= 0) {
+      const existing = store.tasks[idx];
+      const updated: LocalTaskRow = {
+        ...existing,
+        ...payload,
+        user_id: userId,
+        completed_at:
+          payload.status === "completed" && !payload.completed_at && !existing.completed_at
+            ? now
+            : (payload.completed_at ?? existing.completed_at),
+        updated_at: now,
+      };
+      store.tasks[idx] = updated;
+      await writeStore(store);
+      return updated;
+    }
+
+    const created: LocalTaskRow = {
+      id: payload.id ?? crypto.randomUUID(),
+      user_id: userId,
+      farm_id: payload.farm_id,
+      plot_id: payload.plot_id ?? null,
+      worker_id: payload.worker_id ?? null,
+      title: payload.title,
+      description: payload.description ?? null,
+      task_type: payload.task_type ?? "other",
+      priority: payload.priority ?? "medium",
+      status: payload.status ?? "pending",
+      progress: payload.progress ?? 0,
+      due_date: payload.due_date ?? null,
+      completed_at: payload.status === "completed" ? (payload.completed_at ?? now) : null,
+      completion_notes: payload.completion_notes ?? null,
+      source_recommendation_id: payload.source_recommendation_id ?? null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    store.tasks.unshift(created);
+    await writeStore(store);
+    return created;
+  },
+
+  async softDeleteTask(id: string): Promise<void> {
+    const store = await readStore();
+    const row = store.tasks.find((t) => t.id === id);
+    if (row) {
+      row.deleted_at = new Date().toISOString();
+      row.updated_at = row.deleted_at;
+      await writeStore(store);
+    }
   },
 };

@@ -7,6 +7,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import { localFallback, shouldUseLocalFallback } from "./local-fallback";
 import { fail, ok, type ServiceResult } from "./result";
 
 type SB = SupabaseClient<Database>;
@@ -177,13 +178,28 @@ export async function listTasks(
   supabase: SB,
   args: { farmId?: string; status?: TaskRow["status"]; workerId?: string },
 ): Promise<ServiceResult<{ items: TaskRow[] }>> {
-  let q = supabase.from("tasks").select("*").is("deleted_at", null).order("due_date", { ascending: true, nullsFirst: false });
-  if (args.farmId) q = q.eq("farm_id", args.farmId);
-  if (args.status) q = q.eq("status", args.status);
-  if (args.workerId) q = q.eq("worker_id", args.workerId);
-  const { data, error } = await q;
-  if (error) return fail(error.message);
-  return ok({ items: data ?? [] });
+  try {
+    let q = supabase.from("tasks").select("*").is("deleted_at", null).order("due_date", { ascending: true, nullsFirst: false });
+    if (args.farmId) q = q.eq("farm_id", args.farmId);
+    if (args.status) q = q.eq("status", args.status);
+    if (args.workerId) q = q.eq("worker_id", args.workerId);
+    const { data, error } = await q;
+    if (error) {
+      if (shouldUseLocalFallback(error)) {
+        return ok({ items: await localFallback.listTasks(args) });
+      }
+      return fail(error.message);
+    }
+    const localItems = await localFallback.listTasks(args);
+    const seen = new Set((data ?? []).map((t) => t.id));
+    const merged = [...(data ?? []), ...localItems.filter((t) => !seen.has(t.id))];
+    return ok({ items: merged });
+  } catch (err) {
+    if (shouldUseLocalFallback(err)) {
+      return ok({ items: await localFallback.listTasks(args) });
+    }
+    return fail(err instanceof Error ? err.message : "Failed to list tasks");
+  }
 }
 
 export async function upsertTask(
@@ -195,17 +211,43 @@ export async function upsertTask(
   if (payload.status === "completed" && !payload.completed_at) {
     row.completed_at = new Date().toISOString();
   }
-  const { data, error } = payload.id
-    ? await supabase.from("tasks").update(row).eq("id", payload.id).select("*").maybeSingle()
-    : await supabase.from("tasks").insert(row).select("*").maybeSingle();
-  if (error || !data) return fail(error?.message ?? "Insert failed");
-  return ok(data);
+  try {
+    const { data, error } = payload.id
+      ? await supabase.from("tasks").update(row).eq("id", payload.id).select("*").maybeSingle()
+      : await supabase.from("tasks").insert(row).select("*").maybeSingle();
+    if (error || !data) {
+      if (shouldUseLocalFallback(error)) {
+        return ok(await localFallback.upsertTask(userId, payload));
+      }
+      return fail(error?.message ?? "Insert failed");
+    }
+    return ok(data);
+  } catch (err) {
+    if (shouldUseLocalFallback(err)) {
+      return ok(await localFallback.upsertTask(userId, payload));
+    }
+    return fail(err instanceof Error ? err.message : "Failed to save task");
+  }
 }
 
 export async function softDeleteTask(supabase: SB, id: string): Promise<ServiceResult<{ id: string }>> {
-  const { error } = await supabase.from("tasks").update({ deleted_at: new Date().toISOString() }).eq("id", id);
-  if (error) return fail(error.message);
-  return ok({ id });
+  try {
+    const { error } = await supabase.from("tasks").update({ deleted_at: new Date().toISOString() }).eq("id", id);
+    await localFallback.softDeleteTask(id);
+    if (error) {
+      if (shouldUseLocalFallback(error)) {
+        return ok({ id });
+      }
+      return fail(error.message);
+    }
+    return ok({ id });
+  } catch (err) {
+    if (shouldUseLocalFallback(err)) {
+      await localFallback.softDeleteTask(id);
+      return ok({ id });
+    }
+    return fail(err instanceof Error ? err.message : "Failed to delete task");
+  }
 }
 
 export async function createTaskFromRecommendation(

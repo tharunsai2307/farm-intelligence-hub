@@ -557,15 +557,22 @@ export async function translateText(
   target: LangCode,
 ): Promise<ServiceResult<{ text: string }>> {
   if (!text.trim()) return ok({ text });
-  const key = process.env.LOVABLE_API_KEY;
-  if (!key) return fail("Translation service unavailable.");
+  const lovableKey = process.env.LOVABLE_API_KEY;
+  const openaiKey = process.env.OPENAI_API_KEY;
+  if (!lovableKey && !openaiKey) return fail("Translation service unavailable.");
   const langName = { en: "English", ta: "Tamil", te: "Telugu" }[target];
+  const endpoint = lovableKey
+    ? "https://ai.gateway.lovable.dev/v1/chat/completions"
+    : "https://api.openai.com/v1/chat/completions";
+  const headers: Record<string, string> = lovableKey
+    ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
+    : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
   try {
-    const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Lovable-API-Key": key },
+      headers,
       body: JSON.stringify({
-        model: "google/gemini-3-flash-preview",
+        model: lovableKey ? "google/gemini-3-flash-preview" : "gpt-4o-mini",
         messages: [
           {
             role: "system",

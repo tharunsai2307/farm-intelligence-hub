@@ -34,6 +34,7 @@ export function isAiCropConfigured(): boolean {
   return Boolean(
     (process.env.ROBOFLOW_API_KEY && process.env.ROBOFLOW_MODEL_ID) ||
       process.env.GEMINI_API_KEY ||
+      process.env.OPENAI_API_KEY ||
       process.env.LOVABLE_API_KEY ||
       process.env.HUGGINGFACE_API_KEY,
   );
@@ -191,6 +192,58 @@ async function callHuggingFaceVision(bytes: Uint8Array): Promise<RoboflowPredict
   }
 }
 
+async function callOpenAiVision(
+  base64: string,
+  cropType: string | null,
+): Promise<RoboflowPrediction | null> {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return null;
+  try {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content:
+              'You are a plant pathology classifier. Identify the most likely disease in the crop image, or return "healthy". Reply ONLY as compact JSON: {"label": string, "confidence": number between 0 and 1}.',
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Crop (user-provided): ${cropType ?? "unknown"}. Classify the disease and return JSON only.`,
+              },
+              { type: "image_url", image_url: { url: `data:image/jpeg;base64,${base64}` } },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const raw = j.choices?.[0]?.message?.content ?? "";
+    const match = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim().match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]) as { label?: string; confidence?: number };
+    if (!parsed.label) return null;
+    return {
+      class: String(parsed.label),
+      confidence: Math.max(0, Math.min(1, Number(parsed.confidence ?? 0.7))),
+      raw: parsed,
+    };
+  } catch (e) {
+    console.error("[ai-crop] openai-vision error", e);
+    return null;
+  }
+}
+
 async function callGeminiVision(
   base64: string,
   cropType: string | null,
@@ -267,14 +320,15 @@ export type LlmExplanation = {
   monitoring: string;
 };
 
-/** Ask Lovable AI to explain — NEVER to change — the CV model's prediction. */
+/** Ask Lovable AI or OpenAI to explain — NEVER to change — the CV model's prediction. */
 async function callLlmExplain(
   prediction: RoboflowPrediction,
   cropType: string | null,
   language: string,
 ): Promise<LlmExplanation | null> {
-  const key = process.env.LOVABLE_API_KEY;
-  if (!key) return null;
+  const lovableKey = process.env.LOVABLE_API_KEY;
+  const openaiKey = process.env.OPENAI_API_KEY;
+  if (!lovableKey && !openaiKey) return null;
 
   const sys = `You are an agronomy assistant for smallholder farmers.
 You are given a computer-vision model's prediction for a crop photo.
@@ -307,15 +361,19 @@ Write a farmer-friendly explanation in ${langName}. Output JSON with:
   "monitoring": string               // what to monitor over coming days
 }`;
 
+  const endpoint = lovableKey
+    ? "https://ai.gateway.lovable.dev/v1/chat/completions"
+    : "https://api.openai.com/v1/chat/completions";
+  const headers: Record<string, string> = lovableKey
+    ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
+    : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
+
   try {
-    const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    const res = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Lovable-API-Key": key,
-      },
+      headers,
       body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
+        model: lovableKey ? "google/gemini-2.5-flash" : "gpt-4o-mini",
         messages: [
           { role: "system", content: sys },
           { role: "user", content: user },
@@ -446,10 +504,14 @@ export async function analyzeCrop(
   if (!bytes || !base64) return fail(AI_CROP_ERRORS.IMAGE_MISSING);
 
   let prediction = await callRoboflow(base64);
-  let modelName: "roboflow" | "gemini-vision" | "huggingface" = "roboflow";
+  let modelName: "roboflow" | "gemini-vision" | "openai-vision" | "huggingface" = "roboflow";
   if (!prediction) {
     prediction = await callGeminiVision(base64, input.crop_type ?? null);
     modelName = "gemini-vision";
+  }
+  if (!prediction) {
+    prediction = await callOpenAiVision(base64, input.crop_type ?? null);
+    modelName = "openai-vision";
   }
   if (!prediction) {
     prediction = await callHuggingFaceVision(bytes);
@@ -474,7 +536,9 @@ export async function analyzeCrop(
       ? modelId
       : modelName === "gemini-vision"
         ? "google/gemini-2.5-flash"
-        : "mobilenet_v2-plant-disease";
+        : modelName === "openai-vision"
+          ? "gpt-4o-mini"
+          : "mobilenet_v2-plant-disease";
 
   const insertRow = {
     user_id: userId,

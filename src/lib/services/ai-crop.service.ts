@@ -65,17 +65,20 @@ export const getSignedAnalysisImage = createServerFn({ method: "GET" })
 export const getAiCropStatus = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).handler(async () => {
   const hasRoboflow = Boolean(process.env.ROBOFLOW_API_KEY && process.env.ROBOFLOW_MODEL_ID);
   const hasGemini = Boolean(process.env.GEMINI_API_KEY || process.env.LOVABLE_API_KEY);
+  const hasOpenAi = Boolean(process.env.OPENAI_API_KEY);
   const hasHf = Boolean(process.env.HUGGINGFACE_API_KEY);
-  const configured = hasRoboflow || hasGemini || hasHf;
+  const configured = hasRoboflow || hasGemini || hasOpenAi || hasHf;
   const provider = hasRoboflow
     ? "roboflow"
     : hasGemini
       ? "gemini-vision"
-      : hasHf
-        ? "huggingface"
-        : "none";
+      : hasOpenAi
+        ? "openai-vision"
+        : hasHf
+          ? "huggingface"
+          : "none";
   const result: ServiceResult<{ configured: boolean; provider: string }> = configured
     ? { success: true, data: { configured: true, provider }, error: null }
-    : fail("Configure GEMINI_API_KEY, ROBOFLOW_API_KEY + ROBOFLOW_MODEL_ID, or HUGGINGFACE_API_KEY for real ML predictions.");
+    : fail("Configure GEMINI_API_KEY, OPENAI_API_KEY, ROBOFLOW_API_KEY + ROBOFLOW_MODEL_ID, or HUGGINGFACE_API_KEY for real ML predictions.");
   return result;
 });

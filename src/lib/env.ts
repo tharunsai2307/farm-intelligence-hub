@@ -17,6 +17,7 @@ const SUPABASE_URL = readClient("VITE_SUPABASE_URL");
 const SUPABASE_PUBLISHABLE_KEY = readClient("VITE_SUPABASE_PUBLISHABLE_KEY");
 const MAPBOX_TOKEN = readClient("VITE_MAPBOX_TOKEN");
 const WEATHER_KEY = readClient("VITE_OPENWEATHER_API_KEY") || readClient("VITE_WEATHER_API_KEY");
+const ROBOFLOW_KEY = readClient("VITE_ROBOFLOW_PUBLISHABLE_KEY");
 
 const missingRequired: string[] = [];
 if (!SUPABASE_URL) missingRequired.push("VITE_SUPABASE_URL");
@@ -53,7 +54,9 @@ export function getDataSourceStatuses(): Record<string, Status> {
     weather: WEATHER_KEY
       ? { configured: true }
       : { configured: false, reason: "Check Settings → Data sources for live status." },
-    ai_crop: { configured: false, reason: "Requires GEMINI_API_KEY, ROBOFLOW_API_KEY, or HUGGINGFACE_API_KEY." },
+    ai_crop: ROBOFLOW_KEY
+      ? { configured: true, reason: "Roboflow Computer Vision configured." }
+      : { configured: false, reason: "Requires GEMINI_API_KEY, ROBOFLOW_API_KEY, or HUGGINGFACE_API_KEY." },
     irrigation_engine: { configured: false, reason: "Phase 2 — not yet configured." },
     yield_model: { configured: true, reason: "Real OLS regression over recorded harvests." },
     iot: { configured: false, reason: "Phase 2 — not yet configured." },

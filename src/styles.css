@@ -1,0 +1,515 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+@import "@fontsource/fraunces/400.css";
+@import "@fontsource/fraunces/500.css";
+@import "@fontsource/fraunces/600.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* =====================================================================
+ * AgriTwin OS — Design System
+ * Forest / Emerald / Leaf-Green semantic palette in oklch.
+ * Light + dark mode. Never write color literals in components.
+ * ===================================================================== */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-foreground: var(--surface-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-glow: var(--primary-glow);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-gold: var(--gold);
+  --color-gold-foreground: var(--gold-foreground);
+  --color-cream: var(--cream);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--danger-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Fraunces", ui-serif, Georgia, "Times New Roman", serif;
+}
+
+:root {
+  --radius: 0.875rem;
+
+  /* Surfaces — soft pearl-cream with a whisper of green */
+  --background: oklch(0.985 0.008 150);
+  --foreground: oklch(0.20 0.025 162);
+  --surface: oklch(0.975 0.014 150);
+  --surface-foreground: oklch(0.20 0.025 162);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.20 0.025 162);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.20 0.025 162);
+  --cream: oklch(0.97 0.016 92);
+
+  /* Brand: deep emerald */
+  --primary: oklch(0.38 0.085 162);
+  --primary-foreground: oklch(0.98 0.012 150);
+  --primary-glow: oklch(0.55 0.115 158);
+
+  /* Secondary: soft emerald wash */
+  --secondary: oklch(0.945 0.022 158);
+  --secondary-foreground: oklch(0.30 0.07 162);
+
+  /* Accent: fresh leaf */
+  --accent: oklch(0.93 0.038 150);
+  --accent-foreground: oklch(0.30 0.07 162);
+
+  /* Gold: editorial accent */
+  --gold: oklch(0.755 0.115 88);
+  --gold-foreground: oklch(0.22 0.03 162);
+
+  --muted: oklch(0.955 0.012 150);
+  --muted-foreground: oklch(0.40 0.022 158);
+
+  --success: oklch(0.58 0.13 158);
+  --success-foreground: oklch(0.98 0.012 150);
+  --warning: oklch(0.78 0.16 75);
+  --warning-foreground: oklch(0.22 0.05 70);
+  --danger: oklch(0.58 0.22 27);
+  --danger-foreground: oklch(0.99 0.005 130);
+
+  --border: oklch(0.905 0.012 150);
+  --input: oklch(0.92 0.012 150);
+  --ring: oklch(0.55 0.115 158);
+
+  /* Charts */
+  --chart-1: oklch(0.48 0.11 162);
+  --chart-2: oklch(0.75 0.12 88);
+  --chart-3: oklch(0.68 0.13 195);
+  --chart-4: oklch(0.62 0.18 30);
+  --chart-5: oklch(0.58 0.18 285);
+
+  /* Sidebar — slightly deeper than canvas for separation */
+  --sidebar: oklch(0.955 0.018 158);
+  --sidebar-foreground: oklch(0.22 0.03 162);
+  --sidebar-primary: oklch(0.38 0.085 162);
+  --sidebar-primary-foreground: oklch(0.98 0.012 150);
+  --sidebar-accent: oklch(0.92 0.028 158);
+  --sidebar-accent-foreground: oklch(0.28 0.07 162);
+  --sidebar-border: oklch(0.895 0.014 150);
+  --sidebar-ring: oklch(0.55 0.115 158);
+
+  /* Effects */
+  --gradient-primary: linear-gradient(135deg, var(--primary) 0%, var(--primary-glow) 100%);
+  --gradient-surface: linear-gradient(180deg, var(--surface) 0%, var(--background) 100%);
+  --gradient-canopy: linear-gradient(135deg, oklch(0.955 0.030 150) 0%, oklch(0.900 0.060 154) 52%, oklch(0.820 0.090 158) 100%);
+  --gradient-ambient:
+    radial-gradient(60% 50% at 0% 0%, oklch(0.55 0.115 158 / 0.10) 0%, transparent 60%),
+    radial-gradient(50% 40% at 100% 0%, oklch(0.755 0.115 88 / 0.08) 0%, transparent 60%),
+    radial-gradient(70% 60% at 50% 100%, oklch(0.55 0.115 158 / 0.06) 0%, transparent 65%);
+  --shadow-soft: 0 1px 2px 0 oklch(0.22 0.03 162 / 0.04), 0 1px 3px 0 oklch(0.22 0.03 162 / 0.06);
+  --shadow-elevated: 0 10px 30px -12px oklch(0.36 0.085 162 / 0.18), 0 4px 14px -6px oklch(0.22 0.03 162 / 0.07);
+  --shadow-gold: 0 1px 0 0 oklch(0.755 0.115 88 / 0.45);
+}
+
+
+.dark {
+  --background: oklch(0.155 0.018 162);
+  --foreground: oklch(0.97 0.010 140);
+  --surface: oklch(0.195 0.022 162);
+  --surface-foreground: oklch(0.97 0.010 140);
+  --card: oklch(0.225 0.024 162);
+  --card-foreground: oklch(0.97 0.010 140);
+  --popover: oklch(0.225 0.024 162);
+  --popover-foreground: oklch(0.97 0.010 140);
+
+
+  --primary: oklch(0.72 0.15 150);
+  --primary-foreground: oklch(0.16 0.015 160);
+  --primary-glow: oklch(0.80 0.16 145);
+
+  --secondary: oklch(0.28 0.035 155);
+  --secondary-foreground: oklch(0.92 0.04 145);
+
+  --accent: oklch(0.30 0.05 145);
+  --accent-foreground: oklch(0.92 0.06 142);
+
+  --muted: oklch(0.25 0.02 160);
+  --muted-foreground: oklch(0.70 0.02 150);
+
+  --success: oklch(0.72 0.15 150);
+  --success-foreground: oklch(0.16 0.015 160);
+  --warning: oklch(0.82 0.16 80);
+  --warning-foreground: oklch(0.16 0.015 160);
+  --danger: oklch(0.68 0.20 27);
+  --danger-foreground: oklch(0.97 0.008 140);
+
+  --border: oklch(1 0 0 / 0.10);
+  --input: oklch(1 0 0 / 0.12);
+  --ring: oklch(0.72 0.15 150);
+
+  --chart-1: oklch(0.72 0.15 150);
+  --chart-2: oklch(0.74 0.13 195);
+  --chart-3: oklch(0.82 0.16 80);
+  --chart-4: oklch(0.70 0.18 30);
+  --chart-5: oklch(0.70 0.18 285);
+
+  --sidebar: oklch(0.18 0.018 160);
+  --sidebar-foreground: oklch(0.97 0.008 140);
+  --sidebar-primary: oklch(0.72 0.15 150);
+  --sidebar-primary-foreground: oklch(0.16 0.015 160);
+  --sidebar-accent: oklch(0.28 0.035 155);
+  --sidebar-accent-foreground: oklch(0.92 0.04 145);
+  --sidebar-border: oklch(1 0 0 / 0.08);
+  --sidebar-ring: oklch(0.72 0.15 150);
+
+  --gradient-primary: linear-gradient(135deg, var(--primary) 0%, var(--primary-glow) 100%);
+  --gradient-surface: linear-gradient(180deg, var(--surface) 0%, var(--background) 100%);
+  --shadow-soft: 0 1px 2px 0 oklch(0.10 0.02 162 / 0.30), 0 1px 3px 0 oklch(0.10 0.02 162 / 0.35);
+  --shadow-elevated: 0 14px 40px -14px oklch(0.10 0.02 162 / 0.55), 0 6px 16px -6px oklch(0.10 0.02 162 / 0.28);
+}
+
+@layer base {
+  * { border-color: var(--color-border); }
+  html, body { height: 100%; }
+  body {
+    background-color: var(--color-background);
+    background-image: var(--gradient-ambient);
+    background-attachment: fixed;
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+@utility surface-card {
+  background-color: var(--card);
+  color: var(--card-foreground);
+  border-radius: var(--radius-2xl);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft);
+}
+
+@utility surface-elevated {
+  background-color: var(--card);
+  color: var(--card-foreground);
+  border-radius: var(--radius-2xl);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-elevated);
+}
+
+@utility bg-gradient-brand {
+  background-image: var(--gradient-primary);
+}
+
+@utility bg-canopy {
+  background-image: var(--gradient-canopy);
+}
+
+@utility font-serif {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-variation-settings: "SOFT" 50, "WONK" 0;
+}
+
+@utility gold-rule {
+  background: linear-gradient(90deg, transparent 0%, var(--gold) 15%, var(--gold) 85%, transparent 100%);
+  height: 1px;
+  width: 100%;
+}
+
+@utility eyebrow {
+  font-size: 0.6875rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+/* Homepage is intentionally light, even when the app/user system theme is dark. */
+.landing-home {
+  --background: oklch(0.955 0.022 92);
+  --foreground: oklch(0.218 0.038 158);
+  --surface: oklch(0.948 0.030 95);
+  --surface-foreground: oklch(0.218 0.038 158);
+  --card: oklch(0.982 0.018 92);
+  --card-foreground: oklch(0.218 0.038 158);
+  --popover: oklch(0.982 0.018 92);
+  --popover-foreground: oklch(0.218 0.038 158);
+  --primary: oklch(0.40 0.110 158);
+  --primary-foreground: oklch(0.975 0.020 92);
+  --primary-glow: oklch(0.60 0.125 154);
+  --secondary: oklch(0.918 0.040 100);
+  --secondary-foreground: oklch(0.30 0.070 158);
+  --accent: oklch(0.895 0.055 102);
+  --accent-foreground: oklch(0.285 0.070 158);
+  --muted: oklch(0.928 0.028 96);
+  --muted-foreground: oklch(0.42 0.034 158);
+  --border: oklch(0.860 0.030 96);
+  --input: oklch(0.890 0.026 96);
+  --ring: oklch(0.56 0.115 154);
+  --gradient-canopy:
+    radial-gradient(72% 70% at 84% 10%, oklch(0.800 0.130 88 / 0.45) 0%, transparent 62%),
+    radial-gradient(88% 74% at 14% 14%, oklch(0.770 0.115 154 / 0.36) 0%, transparent 66%),
+    radial-gradient(60% 60% at 50% 100%, oklch(0.820 0.080 78 / 0.30) 0%, transparent 70%),
+    linear-gradient(135deg, oklch(0.955 0.028 92) 0%, oklch(0.910 0.055 110) 48%, oklch(0.825 0.100 150) 100%);
+  --shadow-soft: 0 1px 2px 0 oklch(0.42 0.08 158 / 0.05), 0 1px 3px 0 oklch(0.42 0.08 158 / 0.08);
+  --shadow-elevated: 0 18px 48px -24px oklch(0.42 0.08 158 / 0.22), 0 8px 20px -14px oklch(0.42 0.08 158 / 0.14);
+}
+
+
+.landing-canopy {
+  background-image: var(--gradient-canopy);
+}
+
+.landing-cta-panel {
+  background:
+    radial-gradient(60% 80% at 90% 0%, oklch(0.790 0.115 88 / 0.30) 0%, transparent 64%),
+    radial-gradient(70% 90% at 4% 100%, oklch(0.660 0.125 154 / 0.24) 0%, transparent 66%),
+    linear-gradient(135deg, oklch(0.970 0.018 145) 0%, oklch(0.905 0.050 150) 100%);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-elevated);
+}
+
+/* ============= Login — editorial split, refined motion ============= */
+.login-scene {
+  position: relative;
+  min-height: 100svh;
+  width: 100%;
+  background:
+    radial-gradient(110% 80% at 90% 10%, oklch(0.55 0.115 158 / 0.10) 0%, transparent 55%),
+    radial-gradient(80% 60% at 10% 90%, oklch(0.755 0.115 88 / 0.10) 0%, transparent 60%),
+    linear-gradient(180deg, oklch(0.985 0.008 150) 0%, oklch(0.965 0.018 150) 100%);
+  overflow: hidden;
+}
+
+/* Soft drifting aurora — single quiet element, no flashing */
+.login-aurora {
+  position: absolute;
+  inset: -20%;
+  background:
+    radial-gradient(40% 30% at 30% 30%, oklch(0.55 0.115 158 / 0.22), transparent 60%),
+    radial-gradient(35% 28% at 70% 60%, oklch(0.755 0.115 88 / 0.18), transparent 60%);
+  filter: blur(40px);
+  animation: login-aurora-drift 24s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+@keyframes login-aurora-drift {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(3%, -2%, 0) scale(1.05); }
+}
+
+/* Fine editorial grid — extremely subtle, no perspective gimmick */
+.login-grid {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(oklch(0.38 0.085 162 / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, oklch(0.38 0.085 162 / 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at center, oklch(0.20 0.04 162 / 1) 30%, transparent 78%);
+  pointer-events: none;
+}
+
+/* Brand pane — lifted, luminous emerald (no near-black) */
+.login-brand {
+  position: relative;
+  background:
+    linear-gradient(165deg,
+      oklch(0.62 0.10 158) 0%,
+      oklch(0.52 0.10 160) 45%,
+      oklch(0.44 0.09 162) 100%);
+  color: oklch(0.98 0.012 150);
+  overflow: hidden;
+}
+.login-brand::before {
+  content: "";
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(55% 45% at 82% 12%, oklch(0.86 0.12 88 / 0.32) 0%, transparent 65%),
+    radial-gradient(70% 55% at 8% 100%, oklch(0.70 0.13 158 / 0.40) 0%, transparent 65%),
+    radial-gradient(40% 35% at 50% 50%, oklch(0.95 0.04 150 / 0.10) 0%, transparent 70%);
+  pointer-events: none;
+}
+.login-brand::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; right: 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, oklch(0.86 0.12 88 / 0.55), transparent);
+}
+
+/* Floating accent orb — Animation #1 */
+.login-orb {
+  position: absolute;
+  width: 280px; height: 280px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%,
+    oklch(0.92 0.10 88 / 0.55), oklch(0.70 0.13 158 / 0.25) 55%, transparent 70%);
+  filter: blur(10px);
+  pointer-events: none;
+  animation: login-orb-pulse 9s ease-in-out infinite;
+}
+@keyframes login-orb-pulse {
+  0%, 100% { transform: translate3d(0,0,0) scale(1);    opacity: 0.85; }
+  50%      { transform: translate3d(-3%, 4%, 0) scale(1.12); opacity: 1; }
+}
+
+/* Brand mark — quiet bob */
+.login-mark {
+  width: 56px; height: 56px;
+  border-radius: 16px;
+  display: grid; place-items: center;
+  background: linear-gradient(145deg, oklch(0.62 0.11 160), oklch(0.46 0.10 162));
+  border: 1px solid oklch(0.86 0.12 88 / 0.55);
+  box-shadow:
+    0 12px 32px -12px oklch(0.30 0.06 162 / 0.40),
+    inset 0 1px 0 oklch(1 0 0 / 0.18);
+  animation: login-mark-bob 7s ease-in-out infinite;
+}
+@keyframes login-mark-bob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50%      { transform: translateY(-5px) rotate(-3deg); }
+}
+
+/* Heading shimmer — Animation #2 */
+.login-shimmer-text {
+  background: linear-gradient(100deg,
+    oklch(0.98 0.012 150) 0%,
+    oklch(0.98 0.012 150) 35%,
+    oklch(0.92 0.12 88) 50%,
+    oklch(0.98 0.012 150) 65%,
+    oklch(0.98 0.012 150) 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: login-shimmer-text 6s linear infinite;
+}
+@keyframes login-shimmer-text {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* Feature icon float — Animation #3 (staggered via inline delay) */
+.login-feature-icon {
+  animation: login-feature-float 5s ease-in-out infinite;
+}
+@keyframes login-feature-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+
+/* Card — calm lift on entry */
+.login-card {
+  background-color: var(--color-card);
+  color: var(--color-card-foreground);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2xl);
+  box-shadow:
+    0 30px 70px -28px oklch(0.40 0.08 162 / 0.28),
+    0 8px 24px -12px oklch(0.40 0.08 162 / 0.14);
+  animation: login-card-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes login-card-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Inputs */
+.login-input {
+  height: 44px;
+  background-color: var(--color-background) !important;
+  border: 1px solid var(--color-border) !important;
+  color: var(--color-foreground) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.login-input:focus-visible {
+  border-color: var(--color-primary) !important;
+  box-shadow: 0 0 0 3px oklch(0.55 0.115 158 / 0.18) !important;
+  outline: none !important;
+}
+
+/* Primary CTA — solid brand gradient, single quiet shimmer */
+.login-cta {
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-glow) 100%) !important;
+  color: var(--color-primary-foreground) !important;
+  border: 1px solid oklch(0.86 0.12 88 / 0.45) !important;
+  box-shadow: 0 10px 26px -12px oklch(0.45 0.10 162 / 0.55);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.3s ease;
+}
+.login-cta:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 36px -14px oklch(0.45 0.10 162 / 0.7);
+}
+.login-cta::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: linear-gradient(120deg, transparent 35%, oklch(1 0 0 / 0.28) 50%, transparent 65%);
+  background-size: 220% 100%;
+  background-position: 200% 0;
+  animation: login-cta-shine 4s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes login-cta-shine {
+  0%, 55%, 100% { background-position: 200% 0; }
+  80%           { background-position: -100% 0; }
+}
+
+.login-stat-rule {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, oklch(0.86 0.12 88 / 0.55), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-aurora, .login-mark, .login-card, .login-cta::after,
+  .login-orb, .login-shimmer-text, .login-feature-icon {
+    animation: none !important;
+  }
+}
+
+

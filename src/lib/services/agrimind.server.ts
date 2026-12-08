@@ -198,11 +198,13 @@ type LlmEnvelope = {
 async function callLlm(
   ctx: Awaited<ReturnType<typeof gatherContext>>,
   preferredLanguage: LangCode,
-): Promise<LlmEnvelope | null> {
+): Promise<{ envelope: LlmEnvelope | null; error?: string }> {
   const geminiKey = process.env.GEMINI_API_KEY;
   const lovableKey = process.env.LOVABLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
-  if (!geminiKey && !lovableKey && !openaiKey) return null;
+  if (!geminiKey && !lovableKey && !openaiKey) {
+    return { envelope: null, error: "No AI API key configured (GEMINI_API_KEY, LOVABLE_API_KEY, or OPENAI_API_KEY)." };
+  }
 
   const sys = `You are AgriMind, the decision engine of an agricultural Digital Twin.
 You generate explainable, grounded farm recommendations ONLY from the data provided.
@@ -248,6 +250,7 @@ Strict rules:
       "Produce 1 to 4 recommendations grounded in the data. If insufficient data, set has_data=false and return an empty recommendations array.",
   });
 
+  let lastError: string | undefined;
   try {
     if (geminiKey) {
       const res = await fetch(
@@ -267,7 +270,10 @@ Strict rules:
           candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
         };
         const raw = j.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (raw) return JSON.parse(raw) as LlmEnvelope;
+        if (raw) return { envelope: JSON.parse(raw) as LlmEnvelope };
+      } else {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        lastError = `Gemini API error (${res.status}): ${errJson.error?.message || res.statusText}`;
       }
     }
 
@@ -290,7 +296,9 @@ Strict rules:
       if (res.ok) {
         const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
         const raw = json.choices?.[0]?.message?.content;
-        if (raw) return JSON.parse(raw) as LlmEnvelope;
+        if (raw) return { envelope: JSON.parse(raw) as LlmEnvelope };
+      } else {
+        lastError = `Lovable AI error (${res.status})`;
       }
     }
 
@@ -313,13 +321,16 @@ Strict rules:
       if (res.ok) {
         const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
         const raw = json.choices?.[0]?.message?.content;
-        if (raw) return JSON.parse(raw) as LlmEnvelope;
+        if (raw) return { envelope: JSON.parse(raw) as LlmEnvelope };
+      } else {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        lastError = `OpenAI API error (${res.status}): ${errJson.error?.message || res.statusText}`;
       }
     }
-    return null;
+    return { envelope: null, error: lastError };
   } catch (e) {
     console.error("[agrimind] llm error", e);
-    return null;
+    return { envelope: null, error: e instanceof Error ? e.message : "LLM request failed." };
   }
 }
 
@@ -374,10 +385,10 @@ export async function generateRecommendations(
   if (!hasSignal) return fail(AGRIMIND_ERRORS.NO_DATA);
 
   const lang: LangCode = input.language ?? "en";
-  const llm = await callLlm(ctx, lang);
-  if (!llm) return fail(AGRIMIND_ERRORS.LLM_FAILED);
+  const { envelope: llm, error: llmError } = await callLlm(ctx, lang);
+  if (!llm) return fail(llmError ?? AGRIMIND_ERRORS.LLM_FAILED);
   if (!llm.has_data || !Array.isArray(llm.recommendations) || llm.recommendations.length === 0) {
-    return fail(AGRIMIND_ERRORS.NO_DATA);
+    return fail(llm.reason_if_no_data || AGRIMIND_ERRORS.NO_DATA);
   }
 
   const plotByName = new Map<string, string>();

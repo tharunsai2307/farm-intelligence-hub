@@ -104,7 +104,8 @@ function AgriMindPage() {
       toast.success(`Generated ${r.data.generated} recommendation${r.data.generated === 1 ? "" : "s"}`);
       qc.invalidateQueries({ queryKey: ["agrimind"] });
     },
-    onError: () => toast.error("AgriMind AI is currently unavailable."),
+    onError: (e: unknown) =>
+      toast.error(e instanceof Error ? e.message : "AgriMind AI is currently unavailable."),
   });
 
   const updateStatus = useMutation({

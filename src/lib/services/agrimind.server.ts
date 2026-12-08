@@ -568,36 +568,68 @@ export async function translateText(
   target: LangCode,
 ): Promise<ServiceResult<{ text: string }>> {
   if (!text.trim()) return ok({ text });
+  const geminiKey = process.env.GEMINI_API_KEY;
   const lovableKey = process.env.LOVABLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
-  if (!lovableKey && !openaiKey) return fail("Translation service unavailable.");
+  if (!geminiKey && !lovableKey && !openaiKey) return fail("Translation service unavailable.");
   const langName = { en: "English", ta: "Tamil", te: "Telugu" }[target];
-  const endpoint = lovableKey
-    ? "https://ai.gateway.lovable.dev/v1/chat/completions"
-    : "https://api.openai.com/v1/chat/completions";
-  const headers: Record<string, string> = lovableKey
-    ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
-    : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
+
   try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: lovableKey ? "google/gemini-3-flash-preview" : "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
-          },
-          { role: "user", content: text },
-        ],
-      }),
-    });
-    if (!res.ok) return fail("Translation service unavailable.");
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    const out = json.choices?.[0]?.message?.content?.trim();
-    if (!out) return fail("Translation service unavailable.");
-    return ok({ text: out });
+    if (geminiKey) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [
+                {
+                  text: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
+                },
+              ],
+            },
+            contents: [{ role: "user", parts: [{ text }] }],
+          }),
+        },
+      );
+      if (res.ok) {
+        const j = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const out = j.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (out) return ok({ text: out });
+      }
+    }
+
+    if (lovableKey || openaiKey) {
+      const endpoint = lovableKey
+        ? "https://ai.gateway.lovable.dev/v1/chat/completions"
+        : "https://api.openai.com/v1/chat/completions";
+      const headers: Record<string, string> = lovableKey
+        ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
+        : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: lovableKey ? "google/gemini-3-flash-preview" : "gpt-4o-mini",
+          messages: [
+            {
+              role: "system",
+              content: `Translate the user's text into ${langName}. Preserve agricultural terminology. Return ONLY the translated text, no quotes, no commentary.`,
+            },
+            { role: "user", content: text },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const out = json.choices?.[0]?.message?.content?.trim();
+        if (out) return ok({ text: out });
+      }
+    }
+    return fail("Translation service unavailable.");
   } catch (e) {
     console.error("[agrimind] translate error", e);
     return fail("Translation service unavailable.");

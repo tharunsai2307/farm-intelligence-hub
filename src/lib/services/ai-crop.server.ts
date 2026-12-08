@@ -320,15 +320,16 @@ export type LlmExplanation = {
   monitoring: string;
 };
 
-/** Ask Lovable AI or OpenAI to explain — NEVER to change — the CV model's prediction. */
+/** Ask Gemini, Lovable AI, or OpenAI to explain — NEVER to change — the CV model's prediction. */
 async function callLlmExplain(
   prediction: RoboflowPrediction,
   cropType: string | null,
   language: string,
 ): Promise<LlmExplanation | null> {
+  const geminiKey = process.env.GEMINI_API_KEY;
   const lovableKey = process.env.LOVABLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
-  if (!lovableKey && !openaiKey) return null;
+  if (!geminiKey && !lovableKey && !openaiKey) return null;
 
   const sys = `You are an agronomy assistant for smallholder farmers.
 You are given a computer-vision model's prediction for a crop photo.
@@ -361,34 +362,57 @@ Write a farmer-friendly explanation in ${langName}. Output JSON with:
   "monitoring": string               // what to monitor over coming days
 }`;
 
-  const endpoint = lovableKey
-    ? "https://ai.gateway.lovable.dev/v1/chat/completions"
-    : "https://api.openai.com/v1/chat/completions";
-  const headers: Record<string, string> = lovableKey
-    ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
-    : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
-
   try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: lovableKey ? "google/gemini-2.5-flash" : "gpt-4o-mini",
-        messages: [
-          { role: "system", content: sys },
-          { role: "user", content: user },
-        ],
-        response_format: { type: "json_object" },
-      }),
-    });
-    if (!res.ok) {
-      console.error("[ai-crop] llm failed", res.status, await res.text().catch(() => ""));
-      return null;
+    let raw: string | undefined;
+
+    if (geminiKey) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sys }] },
+            contents: [{ role: "user", parts: [{ text: user }] }],
+            generationConfig: { responseMimeType: "application/json" },
+          }),
+        },
+      );
+      if (res.ok) {
+        const j = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        raw = j.candidates?.[0]?.content?.parts?.[0]?.text;
+      }
     }
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const raw = json.choices?.[0]?.message?.content;
+
+    if (!raw && (lovableKey || openaiKey)) {
+      const endpoint = lovableKey
+        ? "https://ai.gateway.lovable.dev/v1/chat/completions"
+        : "https://api.openai.com/v1/chat/completions";
+      const headers: Record<string, string> = lovableKey
+        ? { "Content-Type": "application/json", "Lovable-API-Key": lovableKey }
+        : { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` };
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: lovableKey ? "google/gemini-2.5-flash" : "gpt-4o-mini",
+          messages: [
+            { role: "system", content: sys },
+            { role: "user", content: user },
+          ],
+          response_format: { type: "json_object" },
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        raw = json.choices?.[0]?.message?.content;
+      }
+    }
+
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LlmExplanation>;
     return {

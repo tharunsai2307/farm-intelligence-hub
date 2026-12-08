@@ -11,6 +11,7 @@ export async function signOutCleanly(queryClient: QueryClient) {
     localStorage.removeItem("demo_mode");
     sessionStorage.removeItem("google_user");
     localStorage.removeItem("google_user");
+    localStorage.removeItem("agritwin_last_activity");
     document.cookie = "agritwin_demo=; path=/; max-age=0";
   }
   await queryClient.cancelQueries();

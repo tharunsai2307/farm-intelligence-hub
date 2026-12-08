@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { localFallback, shouldUseLocalFallback } from "./local-fallback";
 import { DEMO_FARM, DEMO_PLOTS } from "./demo-data";
+import { cached, invalidateCachePrefix } from "../server/cache";
 
 const toHectares = (area: number | null | undefined, unit: string | null | undefined): number => {
   if (!area || area <= 0) return 0;
@@ -50,6 +51,86 @@ const plotInputSchema = z.object({
   notes: z.string().trim().max(2000).optional().nullable(),
 });
 
+async function fetchFarmPlotsMerged(
+  supabase: any,
+  farmId?: string,
+): Promise<FarmPlotRow[]> {
+  try {
+    let q = supabase
+      .from("farm_plots")
+      .select(COLS)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false });
+    if (farmId) q = q.eq("farm_id", farmId);
+    const { data: rows, error } = await q;
+    if (error) {
+      if (shouldUseLocalFallback(error)) {
+        return await localFallback.listFarmPlots(farmId);
+      }
+      throw new Error(error.message);
+    }
+    const localItems = await localFallback.listFarmPlots(farmId);
+    const remote = (rows ?? []) as FarmPlotRow[];
+    const seen = new Set(remote.map((r) => r.id));
+    return [...remote, ...localItems.filter((l) => !seen.has(l.id))];
+  } catch (err) {
+    if (shouldUseLocalFallback(err)) {
+      return await localFallback.listFarmPlots(farmId);
+    }
+    throw err;
+  }
+}
+
+async function getFarmAreaHectares(supabase: any, farmId: string): Promise<number> {
+  try {
+    const { data: f } = await supabase
+      .from("farms")
+      .select("area_hectares")
+      .eq("id", farmId)
+      .maybeSingle();
+    if (f?.area_hectares != null) return Number(f.area_hectares);
+  } catch {
+    // Fall through
+  }
+  const lf = await localFallback.getFarmById(farmId);
+  return lf?.area_hectares ?? 0;
+}
+
+async function validatePlotBusinessRules(args: {
+  plots: FarmPlotRow[];
+  farmAreaHa: number;
+  farmId: string;
+  excludePlotId?: string;
+  name?: string;
+  area?: number | null;
+  areaUnit?: string | null;
+}): Promise<void> {
+  const siblings = args.plots.filter(
+    (p) => p.farm_id === args.farmId && p.id !== args.excludePlotId,
+  );
+
+  if (args.name !== undefined) {
+    const normalized = args.name.trim().toLowerCase();
+    if (siblings.some((p) => p.name.trim().toLowerCase() === normalized)) {
+      throw new Error(`A plot named "${args.name.trim()}" already exists on this farm.`);
+    }
+  }
+
+  if (args.area != null && args.farmAreaHa > 0) {
+    const usedArea = siblings.reduce(
+      (acc, p) => acc + toHectares(p.area, p.area_unit),
+      0,
+    );
+    const addedArea = toHectares(args.area, args.areaUnit ?? "hectares");
+    if (usedArea + addedArea > args.farmAreaHa + 0.001) {
+      const remaining = Math.max(0, args.farmAreaHa - usedArea).toFixed(2);
+      throw new Error(
+        `Plot area exceeds remaining farm area (${remaining} ha available of ${args.farmAreaHa.toFixed(2)} ha).`,
+      );
+    }
+  }
+}
+
 export const listFarmPlots = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: { farm_id?: string }) =>
@@ -62,28 +143,12 @@ export const listFarmPlots = createServerFn({ method: "GET" })
         items: data.farm_id ? plots.filter((p) => p.farm_id === data.farm_id) : plots,
       };
     }
-    try {
-      let q = context.supabase
-        .from("farm_plots")
-        .select(COLS)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false });
-      if (data.farm_id) q = q.eq("farm_id", data.farm_id);
-      const { data: rows, error } = await q;
-      if (error) {
-        if (shouldUseLocalFallback(error)) {
-          return { items: await localFallback.listFarmPlots(data.farm_id) };
-        }
-        throw new Error(error.message);
-      }
-      const localItems = await localFallback.listFarmPlots(data.farm_id);
-      return { items: (rows && rows.length > 0 ? rows : localItems) as FarmPlotRow[] };
-    } catch (err) {
-      if (shouldUseLocalFallback(err)) {
-        return { items: await localFallback.listFarmPlots(data.farm_id) };
-      }
-      throw err;
-    }
+
+    const cacheKey = `plots:${context.userId}:${data.farm_id ?? "all"}`;
+    const items = await cached(cacheKey, 60, () =>
+      fetchFarmPlotsMerged(context.supabase, data.farm_id),
+    );
+    return { items };
   });
 
 export const getFarmPlotById = createServerFn({ method: "GET" })
@@ -119,25 +184,19 @@ export const createFarmPlot = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: z.infer<typeof plotInputSchema>) => plotInputSchema.parse(input))
   .handler(async ({ data, context }) => {
-    const normalizeName = data.name.trim().toLowerCase();
-
     if (context.isDemo) {
       const plots = getDemoPlots();
-      if (plots.some((p) => p.farm_id === data.farm_id && p.name.trim().toLowerCase() === normalizeName)) {
-        throw new Error(`A plot named "${data.name.trim()}" already exists on this farm.`);
-      }
-      const farmArea = DEMO_FARM.area_hectares ?? 0;
-      const usedArea = plots
-        .filter((p) => p.farm_id === data.farm_id)
-        .reduce((acc, p) => acc + toHectares(p.area, p.area_unit), 0);
-      const addedArea = toHectares(data.area, data.area_unit ?? "hectares");
-      if (farmArea > 0 && usedArea + addedArea > farmArea + 0.001) {
-        const remaining = Math.max(0, farmArea - usedArea).toFixed(2);
-        throw new Error(`Plot area exceeds remaining farm area (${remaining} ha available of ${farmArea} ha).`);
-      }
+      await validatePlotBusinessRules({
+        plots,
+        farmAreaHa: DEMO_FARM.area_hectares ?? 0,
+        farmId: data.farm_id,
+        name: data.name,
+        area: data.area,
+        areaUnit: data.area_unit,
+      });
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
-      plots.unshift({
+      const created: FarmPlotRow = {
         id,
         farm_id: data.farm_id,
         user_id: context.userId,
@@ -153,96 +212,63 @@ export const createFarmPlot = createServerFn({ method: "POST" })
         notes: data.notes ?? null,
         created_at: now,
         updated_at: now,
-      });
-      return { id };
+      };
+      plots.unshift(created);
+      return { id, plot: created };
     }
 
-    // Business validation for real users (duplicate name & area budget)
-    const existingPlots = await (async () => {
-      try {
-        const { data: rows, error } = await context.supabase
-          .from("farm_plots")
-          .select(COLS)
-          .eq("farm_id", data.farm_id)
-          .is("deleted_at", null);
-        if (!error && rows) return rows as FarmPlotRow[];
-      } catch {
-        // Fall through
-      }
-      return await localFallback.listFarmPlots(data.farm_id);
-    })();
+    const [existingPlots, farmAreaHa] = await Promise.all([
+      fetchFarmPlotsMerged(context.supabase, data.farm_id),
+      getFarmAreaHectares(context.supabase, data.farm_id),
+    ]);
 
-    if (existingPlots.some((p) => p.name.trim().toLowerCase() === normalizeName)) {
-      throw new Error(`A plot named "${data.name.trim()}" already exists on this farm.`);
-    }
+    await validatePlotBusinessRules({
+      plots: existingPlots,
+      farmAreaHa,
+      farmId: data.farm_id,
+      name: data.name,
+      area: data.area,
+      areaUnit: data.area_unit,
+    });
 
-    const farmArea = await (async () => {
-      try {
-        const { data: f } = await context.supabase
-          .from("farms")
-          .select("area_hectares")
-          .eq("id", data.farm_id)
-          .maybeSingle();
-        if (f?.area_hectares != null) return Number(f.area_hectares);
-      } catch {
-        // Fall through
-      }
-      const lf = await localFallback.getFarmById(data.farm_id);
-      return lf?.area_hectares ?? 0;
-    })();
-
-    const usedArea = existingPlots.reduce(
-      (acc, p) => acc + toHectares(p.area, p.area_unit),
-      0,
-    );
-    const addedArea = toHectares(data.area, data.area_unit ?? "hectares");
-    if (farmArea > 0 && usedArea + addedArea > farmArea + 0.001) {
-      const remaining = Math.max(0, farmArea - usedArea).toFixed(2);
-      throw new Error(
-        `Plot area exceeds remaining farm area (${remaining} ha available of ${farmArea.toFixed(2)} ha).`,
-      );
-    }
+    const fallbackPayload = {
+      farm_id: data.farm_id,
+      name: data.name.trim(),
+      crop: data.crop ?? null,
+      crop_variety: data.crop_variety ?? null,
+      area: data.area ?? null,
+      area_unit: data.area_unit ?? "hectares",
+      soil_type: data.soil_type ?? null,
+      irrigation_type: data.irrigation_type ?? null,
+      latitude: data.latitude ?? null,
+      longitude: data.longitude ?? null,
+      notes: data.notes ?? null,
+    };
 
     try {
       const { data: row, error } = await context.supabase
         .from("farm_plots")
-        .insert({ ...data, user_id: context.userId })
-        .select("id")
+        .insert({ ...fallbackPayload, user_id: context.userId })
+        .select(COLS)
         .single();
       if (error) {
         if (shouldUseLocalFallback(error)) {
-          return await localFallback.createFarmPlot(context.userId, {
-            farm_id: data.farm_id,
-            name: data.name,
-            crop: data.crop ?? null,
-            crop_variety: data.crop_variety ?? null,
-            area: data.area ?? null,
-            area_unit: data.area_unit ?? null,
-            soil_type: data.soil_type ?? null,
-            irrigation_type: data.irrigation_type ?? null,
-            latitude: data.latitude ?? null,
-            longitude: data.longitude ?? null,
-            notes: data.notes ?? null,
-          });
+          const res = await localFallback.createFarmPlot(context.userId, fallbackPayload);
+          await invalidateCachePrefix(`plots:${context.userId}:`);
+          await invalidateCachePrefix("agrimind:recs:");
+          return res;
         }
         throw new Error(error.message);
       }
-      return { id: row.id as string };
+      await invalidateCachePrefix(`plots:${context.userId}:`);
+      await invalidateCachePrefix("agrimind:recs:");
+      return { id: row.id as string, plot: row as FarmPlotRow };
     } catch (err) {
       if (shouldUseLocalFallback(err)) {
-        return await localFallback.createFarmPlot(context.userId, {
-          farm_id: data.farm_id,
-          name: data.name,
-          crop: data.crop ?? null,
-          crop_variety: data.crop_variety ?? null,
-          area: data.area ?? null,
-          area_unit: data.area_unit ?? null,
-          soil_type: data.soil_type ?? null,
-          irrigation_type: data.irrigation_type ?? null,
-          latitude: data.latitude ?? null,
-          longitude: data.longitude ?? null,
-          notes: data.notes ?? null,
-        });
+        const res = await localFallback.createFarmPlot(context.userId, fallbackPayload);
+        await invalidateCachePrefix(`plots:${context.userId}:`);
+        await invalidateCachePrefix("agrimind:recs:");
+        return res;
       }
       throw err;
     }
@@ -255,28 +281,63 @@ export const updateFarmPlot = createServerFn({ method: "POST" })
   .inputValidator((input: z.infer<typeof updateSchema>) => updateSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { id, ...patch } = data;
+    if (patch.name !== undefined) {
+      patch.name = patch.name.trim();
+    }
+
     if (context.isDemo) {
       const plots = getDemoPlots();
       const target = plots.find((p) => p.id === id);
-      if (target) {
-        Object.assign(target, patch, { updated_at: new Date().toISOString() });
-      }
-      return { ok: true };
+      if (!target) throw new Error("Plot not found.");
+      await validatePlotBusinessRules({
+        plots,
+        farmAreaHa: DEMO_FARM.area_hectares ?? 0,
+        farmId: target.farm_id,
+        excludePlotId: id,
+        name: patch.name,
+        area: patch.area !== undefined ? patch.area : target.area,
+        areaUnit: patch.area_unit !== undefined ? patch.area_unit : target.area_unit,
+      });
+      Object.assign(target, patch, { updated_at: new Date().toISOString() });
+      return { ok: true, plot: target };
     }
+
+    // Load current plot so we can validate name uniqueness & area budget on update too
+    const allPlots = await fetchFarmPlotsMerged(context.supabase);
+    const existing = allPlots.find((p) => p.id === id);
+    if (existing) {
+      const farmAreaHa = await getFarmAreaHectares(context.supabase, existing.farm_id);
+      await validatePlotBusinessRules({
+        plots: allPlots,
+        farmAreaHa,
+        farmId: existing.farm_id,
+        excludePlotId: id,
+        name: patch.name,
+        area: patch.area !== undefined ? patch.area : existing.area,
+        areaUnit: patch.area_unit !== undefined ? patch.area_unit : existing.area_unit,
+      });
+    }
+
     try {
       const { error } = await context.supabase.from("farm_plots").update(patch).eq("id", id);
       if (error) {
         if (shouldUseLocalFallback(error)) {
           await localFallback.updateFarmPlot(id, patch);
+          await invalidateCachePrefix(`plots:${context.userId}:`);
+          await invalidateCachePrefix("agrimind:recs:");
           return { ok: true };
         }
         throw new Error(error.message);
       }
       await localFallback.updateFarmPlot(id, patch);
+      await invalidateCachePrefix(`plots:${context.userId}:`);
+      await invalidateCachePrefix("agrimind:recs:");
       return { ok: true };
     } catch (err) {
       if (shouldUseLocalFallback(err)) {
         await localFallback.updateFarmPlot(id, patch);
+        await invalidateCachePrefix(`plots:${context.userId}:`);
+        await invalidateCachePrefix("agrimind:recs:");
         return { ok: true };
       }
       throw err;
@@ -301,15 +362,21 @@ export const deleteFarmPlot = createServerFn({ method: "POST" })
       if (error) {
         if (shouldUseLocalFallback(error)) {
           await localFallback.deleteFarmPlot(data.id);
+          await invalidateCachePrefix(`plots:${context.userId}:`);
+          await invalidateCachePrefix("agrimind:recs:");
           return { ok: true };
         }
         throw new Error(error.message);
       }
       await localFallback.deleteFarmPlot(data.id);
+      await invalidateCachePrefix(`plots:${context.userId}:`);
+      await invalidateCachePrefix("agrimind:recs:");
       return { ok: true };
     } catch (err) {
       if (shouldUseLocalFallback(err)) {
         await localFallback.deleteFarmPlot(data.id);
+        await invalidateCachePrefix(`plots:${context.userId}:`);
+        await invalidateCachePrefix("agrimind:recs:");
         return { ok: true };
       }
       throw err;
